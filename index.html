@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>시각장애인 보행 보조 시스템</title>
+    <script src="https://cdn.jsdelivr.net/npm/inferencejs"></script>
+    <style>
+        body { margin: 0; text-align: center; font-family: sans-serif; background: #111; color: white; overflow: hidden; }
+        #container { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+        video { width: 100%; height: 70%; object-fit: cover; background: #000; }
+        #info { height: 30%; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: bold; padding: 20px; background: #222; border-top: 4px solid #444; }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <video id="video" autoplay muted playsinline></video>
+        <div id="info">시스템 초기화 중...</div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const infoDiv = document.getElementById('info');
+        let lastMsg = "";
+
+        // 1. 카메라 시작
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+            .then(stream => { video.srcObject = stream; })
+            .catch(err => { infoDiv.innerText = "카메라 에러: " + err.name; });
+
+        // 2. 엔진 설정
+        // 라이브러리 로드 대기 후 실행
+        window.onload = () => {
+            try {
+                const p = new inferencejs.InferenceEngine();
+                
+                // YOUR_PROJECT_ID와 YOUR_VERSION을 실제 값으로 바꾸세요!
+                const projectID = "crosswalk-8i2qf"; 
+                const version = "1";
+                const apiKey = "fHg2BmQfniF5OgYNTstt";
+
+                // 최신 SDK의 표준 호출 방식인 inferWorker를 다시 시도하되, 
+                // 라이브러리 로드 완료 확인 후 진행
+                const worker = p.inferWorker(projectID, version, apiKey);
+
+                infoDiv.innerText = "모델 로드 중...";
+
+                worker.on('model_loaded', () => {
+                    infoDiv.innerText = "준비 완료! 전방을 비춰주세요.";
+                    speak("시스템이 준비되었습니다.");
+                });
+
+                worker.on('predictions', (predictions) => {
+                    handlePredictions(predictions);
+                });
+
+            } catch (e) {
+                console.error(e);
+                infoDiv.innerText = "엔진 초기화 실패. ID와 키를 확인하세요.";
+            }
+        };
+
+        function handlePredictions(predictions) {
+            let crosswalk = null;
+            let isGreen = false;
+            let isRed = false;
+
+            predictions.forEach(pred => {
+                const label = pred.class.toLowerCase();
+                if (label.includes("crosswalk") || label.includes("pedestrian")) crosswalk = pred;
+                if (label.includes("green") || label.includes("go")) isGreen = true;
+                if (label.includes("red") || label.includes("stop")) isRed = true;
+            });
+
+            let currentMsg = "";
+            if (isRed) currentMsg = "빨간불입니다. 정지하세요.";
+            else if (isGreen) {
+                if (crosswalk) {
+                    const y_min = crosswalk.y - (crosswalk.height / 2);
+                    if (y_min > 700) currentMsg = "도착했습니다.";
+                    else if (y_min > 550) currentMsg = "2미터 남았습니다.";
+                    else currentMsg = "초록불입니다. 직진하세요.";
+                } else {
+                    currentMsg = "초록불입니다. 횡단보도를 탐색 중입니다.";
+                }
+            } else if (crosswalk) {
+                currentMsg = "횡단보도 감지. 신호를 확인하세요.";
+            } else {
+                currentMsg = "보행 경로 탐색 중...";
+            }
+
+            if (currentMsg !== "" && currentMsg !== lastMsg) {
+                infoDiv.innerText = currentMsg;
+                speak(currentMsg);
+                lastMsg = currentMsg;
+            }
+        }
+
+        function speak(text) {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'ko-KR';
+            window.speechSynthesis.speak(utterance);
+        }
+    </script>
+</body>
+</html>
